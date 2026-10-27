@@ -4327,6 +4327,14 @@ export class ProductProjection {
       running.push({
         childSessionId,
         agentId: row.entityId,
+        ...(row.agentPath !== undefined ? { agentPath: row.agentPath } : {}),
+        ...(row.parentAgentPath !== undefined ? { parentAgentPath: row.parentAgentPath } : {}),
+        ...(row.parentSessionId !== undefined ? { parentSessionId: row.parentSessionId } : {}),
+        ...(row.rootSessionId !== undefined ? { rootSessionId: row.rootSessionId } : {}),
+        ...(row.modelId !== undefined ? { modelId: row.modelId } : {}),
+        ...(row.providerId !== undefined ? { providerId: row.providerId } : {}),
+        ...(row.reasoningEffort !== undefined ? { reasoningEffort: row.reasoningEffort } : {}),
+        ...(row.totalTokens !== undefined ? { totalTokens: row.totalTokens } : {}),
         ...(row.parentToolCallId ? { toolCallId: row.parentToolCallId } : {}),
         subagentType: row.subagentType,
         title,
@@ -4418,8 +4426,41 @@ export class ProductProjection {
   // schema/UI 已有 subagent row，但旧 reducer 未消费 Subagent* 事件；
   // cold hydration 即使合成事件也无法恢复下钻行。这里让 live/cold 共用同一状态机。
 
+  private subagentIdentityFields(
+    payload: Record<string, unknown>,
+    event: SessionEvent,
+  ): Partial<Pick<SubagentRow,
+    "agentPath" | "parentAgentPath" | "parentSessionId" | "rootSessionId" |
+    "modelId" | "providerId" | "reasoningEffort" | "totalTokens"
+  >> {
+    const fields: Partial<Pick<SubagentRow,
+      "agentPath" | "parentAgentPath" | "parentSessionId" | "rootSessionId" |
+      "modelId" | "providerId" | "reasoningEffort" | "totalTokens"
+    >> = {};
+    for (const key of ["agentPath", "parentAgentPath", "parentSessionId", "rootSessionId",
+      "modelId", "providerId", "reasoningEffort"] as const) {
+      const value = this.stringPayload(payload, key);
+      if (value) fields[key] = value;
+    }
+    if (fields.agentPath && !fields.parentSessionId) fields.parentSessionId = event.sessionId;
+    const model = this.stringPayload(payload, "model");
+    const separator = model?.indexOf("/") ?? -1;
+    if (model && separator > 0) {
+      fields.providerId ??= model.slice(0, separator);
+      fields.modelId ??= model.slice(separator + 1);
+    }
+    const usage = payload.multiAgentUsage;
+    const totalTokens = usage && typeof usage === "object" && "totalTokens" in usage
+      ? usage.totalTokens : payload.totalTokens;
+    if (typeof totalTokens === "number" && Number.isSafeInteger(totalTokens) && totalTokens >= 0) {
+      fields.totalTokens = totalTokens;
+    }
+    return fields;
+  }
+
   private onSubagentSpawned(event: SessionEvent): ConversationDelta[] {
     const payload = event.payload as Record<string, unknown>;
+    const identity = this.subagentIdentityFields(payload, event);
     const agentId = this.subagentAgentId(payload, event);
     const existing = this.findSubagentLifecycleRow(agentId, payload, event);
     if (existing) this.subagentRowIdByAgentId.set(agentId, existing.rowId);
@@ -4435,13 +4476,15 @@ export class ProductProjection {
       existing?.status === "running" &&
       (!childSessionId || childSessionId === existing.childSessionId) &&
       (!parentToolCallId || parentToolCallId === existing.parentToolCallId) &&
-      (payload.background !== true || existing.backgrounded === true)
+      (payload.background !== true || existing.backgrounded === true) &&
+      Object.entries(identity).every(([key, value]) => existing[key as keyof SubagentRow] === value)
     ) {
       return resumedBackgroundWork ? [resumedBackgroundWork] : [];
     }
     if (existing) {
       const row: SubagentRow = {
         ...existing,
+        ...identity,
         status: "running",
         summaryText:
           this.stringPayload(payload, "description") ??
@@ -4453,7 +4496,7 @@ export class ProductProjection {
         ...(childSessionId ? { childSessionId } : {}),
         ...(payload.background === true ? { backgrounded: true as const } : {}),
         ...(payload.background === true ? { workId: agentId } : {}),
-        startedAt: this.ms(event),
+        startedAt: existing.status === "running" ? existing.startedAt ?? this.ms(event) : this.ms(event),
       };
       delete row.endedAt;
       return [
@@ -4464,6 +4507,7 @@ export class ProductProjection {
     const row: SubagentRow = {
       ...this.rowBase(event, this.turnIdOf(event), agentId),
       kind: "subagent",
+      ...identity,
       ...(this.stringPayload(payload, "parentToolCallId")
         ? { parentToolCallId: this.stringPayload(payload, "parentToolCallId") }
         : {}),
@@ -4537,8 +4581,12 @@ export class ProductProjection {
       this.stringPayload(payload, "summaryText") ??
       this.stringPayload(payload, "text") ??
       this.stringPayload(payload, "message");
-    if (!row || !append) return [];
-    return [{ op: "row.delta", rowId: row.rowId, path: "summaryText", append }];
+    if (!row) return [];
+    const identity = this.subagentIdentityFields(payload, event);
+    if (!append && Object.entries(identity).every(([key, value]) => row[key as keyof SubagentRow] === value)) return [];
+    return [{ op: "row.upserted", row: {
+      ...row, ...identity, summaryText: row.summaryText + (append ?? ""),
+    } }];
   }
 
   private onSubagentStopped(event: SessionEvent): ConversationDelta[] {
@@ -4584,6 +4632,7 @@ export class ProductProjection {
           ...(payload.background === true ? { workId: agentId } : {}),
           endedAt: this.ms(event),
         };
+    Object.assign(row, this.subagentIdentityFields(payload, event));
     this.subagentRowIdByAgentId.set(agentId, row.rowId);
     return [{ op: existing ? "row.upserted" : "row.appended", row }];
   }

@@ -732,6 +732,93 @@ modules:
     layers:
       ui: .
     owner: conversation
+  # cli-multi-agent-contracts：由 architecture:adopt 登记
+  - id: cli-multi-agent-contracts
+    roots:
+      - apps/zcode-cli/packages/contracts/src/multi-agent
+      - apps/zcode-cli/packages/contracts/src/multi-agent-board
+    managed: true
+    requires:
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/contracts/src/multi-agent/index.ts
+      - apps/zcode-cli/packages/contracts/src/multi-agent-board/index.ts
+      - apps/zcode-cli/packages/contracts/src/multi-agent/contract.ts
+    layers:
+      domain: .
+    owner: agent-runtime
+  # cli-multi-agent：由 architecture:adopt 登记
+  - id: cli-multi-agent
+    roots:
+      - apps/zcode-cli/packages/core/src/multi-agent
+    managed: true
+    requires:
+      - cli-multi-agent-contracts
+      - zcode-cli
+      - shared
+    publicEntrypoints:
+      - apps/zcode-cli/packages/core/src/multi-agent/index.ts
+      - apps/zcode-cli/packages/core/src/multi-agent/contract.ts
+    layers:
+      adapters: .
+    owner: agent-runtime
+  # cli-multi-agent-board：由 architecture:adopt 登记
+  - id: cli-multi-agent-board
+    roots:
+      - apps/zcode-cli/packages/core/src/multi-agent-board
+    managed: true
+    requires:
+      - cli-multi-agent
+      - cli-multi-agent-contracts
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/core/src/multi-agent-board/index.ts
+      - apps/zcode-cli/packages/core/src/multi-agent-board/contract.ts
+    layers:
+      adapters: .
+    owner: agent-runtime
+  # cli-multi-agent-observation：由 architecture:adopt 登记
+  - id: cli-multi-agent-observation
+    roots:
+      - apps/zcode-cli/packages/bootstrap/src/app/multi-agent-observation
+    managed: true
+    requires:
+      - shared
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/bootstrap/src/app/multi-agent-observation/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/multi-agent-observation/contract.ts
+    layers:
+      adapters: .
+    owner: agent-runtime
+  # cli-multi-agent-ui：由 architecture:adopt 登记
+  - id: cli-multi-agent-ui
+    roots:
+      - apps/zcode-cli/packages/tui/src/multi-agent-ui
+    managed: true
+    requires:
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/tui/src/multi-agent-ui/index.ts
+      - apps/zcode-cli/packages/tui/src/multi-agent-ui/contract.ts
+    layers:
+      ui: .
+    owner: agent-runtime
+  # cli-multi-agent-board-transport：由 architecture:adopt 登记
+  - id: cli-multi-agent-board-transport
+    roots:
+      - apps/zcode-cli/packages/adapters/src/multi-agent-board
+    managed: true
+    requires:
+      - cli-multi-agent-contracts
+      - shared
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/adapters/src/multi-agent-board/index.ts
+      - apps/zcode-cli/packages/adapters/src/multi-agent-board/contract.ts
+    layers:
+      adapters: .
+    owner: runtime
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

@@ -266,6 +266,14 @@ export type ArtifactRow = z.infer<typeof artifactRowSchema>;
 export const subagentRowSchema = z.object({
   ...rowBaseFields,
   kind: z.literal("subagent"),
+  agentPath: z.string().optional(),
+  parentAgentPath: z.string().optional(),
+  parentSessionId: z.string().optional(),
+  rootSessionId: z.string().optional(),
+  modelId: z.string().optional(),
+  providerId: z.string().optional(),
+  reasoningEffort: z.string().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
   // 触发该子智能体的 Agent/Task 工具调用；并发 spawn 顺序不可作为关联依据。
   parentToolCallId: z.string().optional(),
   subagentType: z.string(),

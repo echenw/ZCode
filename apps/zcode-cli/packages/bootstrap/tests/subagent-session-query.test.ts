@@ -12,6 +12,7 @@ import {
 import {
   paginateEndedSubagents,
   projectSessionSubagents,
+  readSubagentTree,
 } from "../src/zcode-protocol/subagent-session-query.js";
 
 function session(id: string, taskType: SessionInfo["taskType"] = "subagent_child"): SessionInfo {
@@ -237,6 +238,91 @@ describe("subagent session query", () => {
     ]);
   });
 
+  it("keeps an accepted V2 child running while its first turn has not started", () => {
+    const childSessionId = "child-before-first-turn";
+    const initialProjection = projection("idle");
+    initialProjection.turnCount = 0;
+    const result = projectSessionSubagents({
+      revision: 6,
+      parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId, id: "v2-launch",
+        tool: "collaboration_spawn_agent", output: { task_name: "/root/reader" } })],
+      childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
+      childMessagesById: new Map([[childSessionId, []]]),
+      childProjectionsById: new Map([[childSessionId, initialProjection]]),
+      parentProjection: projection("completed"),
+      parentEvents: [subagentEvent(SessionEventType.SubagentSpawned, {
+        parentToolCallId: "call-v2-launch", agentId: "reader", childSessionId,
+        agentPath: "/root/reader", status: "running",
+      })],
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([
+      expect.objectContaining({ childSessionId, agentPath: "/root/reader", status: "running" }),
+    ]);
+  });
+
+  it.each([false, true])("respects an explicit terminal notification and clears it on a newer spawn (%s)", (resumed) => {
+    const events = [subagentEvent(SessionEventType.SubagentStopped, {
+      parentToolCallId: "call-stop", agentId: "reader", childSessionId: "child", status: "stopped",
+    })];
+    if (resumed) events.push(subagentEvent(SessionEventType.SubagentSpawned, {
+      parentToolCallId: "call-stop", agentId: "reader", childSessionId: "child", status: "running",
+    }));
+    const result = projectSessionSubagents({
+      revision: 9, parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId: "child", id: "stop", tool: "collaboration_spawn_agent",
+        output: { task_name: "/root/reader" } })],
+      childSessionsById: new Map([["child", session("child")]]),
+      childMessagesById: new Map([["child", []]]),
+      childProjectionsById: new Map([["child", projection("running")]]),
+      parentEvents: events,
+    });
+    if (resumed) {
+      expect(result.ended).toEqual([]);
+      expect(result.running[0]?.status).toBe("running");
+    } else {
+      expect(result.running).toEqual([]);
+      expect(result.ended[0]?.status).toBe("cancelled");
+    }
+  });
+
+  it.each([
+    ["completed", "success"], ["failed", "failed"], ["cancelled", "cancelled"],
+  ] as const)("keeps an idle startup projection terminal after a %s notification", (status, expected) => {
+    const childSessionId = "child-stopped-before-first-turn";
+    const result = projectSessionSubagents({
+      revision: 7,
+      parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId, id: "v2-launch",
+        tool: "collaboration_spawn_agent", output: { task_name: "/root/reader" } })],
+      childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
+      childMessagesById: new Map([[childSessionId, []]]),
+      childProjectionsById: new Map([[childSessionId, projection("idle")]]),
+      parentEvents: [subagentEvent(SessionEventType.SubagentStopped, {
+        parentToolCallId: "call-v2-launch", agentId: "reader", childSessionId, status,
+      })],
+    });
+    expect(result.running).toEqual([]);
+    expect(result.ended).toEqual([expect.objectContaining({ childSessionId, status: expected })]);
+  });
+
+  it("does not revive an idle child after its completed first turn", () => {
+    const childProjection = projection("idle");
+    childProjection.turnCount = 1;
+    const result = projectSessionSubagents({
+      revision: 8, parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId: "finished", id: "done", tool: "collaboration_spawn_agent",
+        output: { task_name: "/root/finished" } })],
+      childSessionsById: new Map([["finished", session("finished")]]),
+      childMessagesById: new Map([["finished", []]]),
+      childProjectionsById: new Map([["finished", childProjection]]),
+    });
+    expect(result.running).toEqual([]);
+    expect(result.ended[0]?.status).toBe("success");
+  });
+
   it("does not treat a completed child tool-call model step as a terminal child outcome", () => {
     const childSessionId = "sess_subagent_agent-child-tool";
     const childToolStep = toolMessage({
@@ -367,5 +453,105 @@ describe("subagent session query", () => {
       "child-24",
     ]);
     expect(second.nextCursor).toBeUndefined();
+  });
+});
+
+
+describe("Multi-Agent V2 native directory projection", () => {
+  it.each([false, true])("uses persisted execution model and effort when an assistant exists: %s", (hasAssistant) => {
+    const child = { ...session("child"), parentID: "parent" as SessionInfo["parentID"] };
+    const assistant = toolMessage({ id: "child-reply" });
+    if (assistant.info.role === "assistant") {
+      assistant.info.modelId = "actual-model" as typeof assistant.info.modelId;
+      assistant.info.providerId = "actual-provider" as typeof assistant.info.providerId;
+      assistant.info.reasoningLevel = "low";
+    }
+    const childProjection = projection(hasAssistant ? "completed" : "running");
+    childProjection.totalTokenCount = 0;
+    const result = projectSessionSubagents({
+      revision: 9, parentSession: session("parent"),
+      messages: [toolMessage({ id: "selection", tool: "collaboration_spawn_agent", output: {
+        childSessionId: "child", agentPath: "/root/child", model: "launch-provider/launch-model", reasoningEffort: "high", status: "async_launched",
+      } })],
+      childSessionsById: new Map([["child", child]]),
+      childMessagesById: new Map(hasAssistant ? [["child", [assistant]]] : []),
+      childProjectionsById: new Map([["child", childProjection]]),
+    });
+    expect((hasAssistant ? result.ended : result.running)[0]).toMatchObject({
+      modelId: hasAssistant ? "actual-model" : "launch-model",
+      providerId: hasAssistant ? "actual-provider" : "launch-provider",
+      reasoningEffort: hasAssistant ? "low" : "high", totalTokens: 0,
+    });
+  });
+
+  it("projects a namespaced spawn with canonical path and actual parent identity", () => {
+    const child = { ...session("grandchild"), parentID: "parent" as SessionInfo["parentID"] };
+    const result = projectSessionSubagents({
+      revision: 9,
+      parentSession: session("parent"),
+      messages: [toolMessage({
+        id: "spawn-v2",
+        tool: "team.spawn_agent",
+        output: { agentId: "agent-grandchild", childSessionId: "grandchild", agentPath: "/root/research/verify", parentAgentPath: "/root/research", rootSessionId: "root-session", description: "Verify references", status: "async_launched" },
+      })],
+      childSessionsById: new Map([["grandchild", child]]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map([["grandchild", projection("running")]]),
+    });
+    expect(result.running).toHaveLength(1);
+    expect(result.running[0]).toMatchObject({
+      agentPath: "/root/research/verify",
+      parentAgentPath: "/root/research",
+      parentSessionId: "parent",
+      rootSessionId: "root-session",
+      status: "running",
+    });
+  });
+
+  it("does not expose a foreign persisted session referenced by a tool result", () => {
+    const foreign = { ...session("foreign"), parentID: "other-parent" as SessionInfo["parentID"] };
+    const result = projectSessionSubagents({
+      revision: 1,
+      parentSession: session("parent"),
+      messages: [toolMessage({ id: "foreign-spawn", childSessionId: "foreign", tool: "collaboration.spawn_agent" })],
+      childSessionsById: new Map([["foreign", foreign]]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+    });
+    expect(result.running).toEqual([]);
+    expect(result.ended).toEqual([]);
+  });
+});
+
+
+describe("Multi-Agent V2 persisted tree query", () => {
+  it("reads descendants once and rejects references outside the persisted parent chain", async () => {
+    const sessions = new Map([
+      ["root", session("root", "interactive")],
+      ["child", { ...session("child"), parentID: "root" as SessionInfo["parentID"] }],
+      ["grandchild", { ...session("grandchild"), parentID: "child" as SessionInfo["parentID"] }],
+      ["foreign", { ...session("foreign"), parentID: "other" as SessionInfo["parentID"] }],
+    ]);
+    const histories = new Map<string, MessageWithParts[]>([
+      ["root", [toolMessage({ id: "s1", tool: "collaboration.spawn_agent", output: { agentId: "a", childSessionId: "child", agentPath: "/root/a", status: "async_launched" } })]],
+      ["child", [
+        toolMessage({ id: "s2", tool: "collaboration.spawn_agent", output: { agentId: "b", childSessionId: "grandchild", agentPath: "/root/a/b", status: "async_launched" } }),
+        toolMessage({ id: "s3", tool: "collaboration.spawn_agent", output: { agentId: "foreign", childSessionId: "foreign", agentPath: "/root/foreign" } }),
+      ]],
+    ]);
+    const result = await readSubagentTree({
+      rootSession: sessions.get("root")!,
+      revision: 7,
+      store: {
+        getSession: async (id) => sessions.get(String(id)) ?? null,
+        messages: async ({ sessionID }) => histories.get(String(sessionID)) ?? [],
+      },
+      readEvents: async () => [],
+      readProjection: async () => projection("running"),
+    });
+    expect(result.childSessionIds).toEqual(["child", "grandchild"]);
+    expect(result.projection.running.map((item) => item.agentPath).sort()).toEqual(["/root/a", "/root/a/b"]);
+    expect(result.projection.running.find((item) => item.childSessionId === "grandchild")?.parentSessionId).toBe("child");
+    expect(result.projection.ended).toEqual([]);
   });
 });

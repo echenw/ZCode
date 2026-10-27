@@ -1,3 +1,4 @@
+import { assertMultiAgentTokenBudget } from "../../multi-agent/index.js";
 import type { ToolSearchExecutionContext } from "@zcode/contracts";
 import { getTurnTools } from "./turn-tool-visibility.js";
 import { isOffPeakUserTakeover, refreshOffPeakTurnAfterTakeover } from "../off-peak/turn.js";
@@ -154,6 +155,7 @@ async function runModelBackedTurnStepImpl(
   },
   assistantMessageId: MessageId,
 ): Promise<ModelStepResult> {
+  assertMultiAgentTokenBudget(this.multiAgentRegistry, this.config.multiAgentIdentity, this.config.multiAgentV2);
   const model = state.model;
   const modelStepIndex = state.modelStepCount;
   const modelStartedAt = Date.now();

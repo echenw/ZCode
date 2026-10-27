@@ -396,7 +396,7 @@ ZCode 应把 hook/MCP/skill 都视为外部 I/O 或扩展边界，必须带 trac
 
 - 模型可见工具名仍为 `Agent`；`subagent_type` 省略时默认 `general-purpose`，显式值通过当前 runtime 已加载的 agent profile 解析。
 - profile-backed agent 支持同步运行和 `run_in_background: true`。后台任务继续使用 `RuntimeTaskRegistry`、child session、completion notification 和 runtime command queue，不建立第二套任务状态。
-- runtime 仅在 `SubagentPort.sendMessage` 可用时注册模型可见 `SendMessage`；当前 profile-backed child 固定关闭 subagent 能力且不注入该 port，因此不会注册 `SendMessage`。若未来 child 提供该 port，tool allowlist/disallowlist 仍会继续过滤模型可见工具。
+- runtime 仅在 `SubagentPort.sendMessage` 可用时注册模型可见 `SendMessage`。V2 关闭时 profile-backed child 不注入该 port；V2 开启后非 Explore child 可递归派生并继承同根控制端口，tool allowlist/disallowlist 仍按父级权限上限过滤实际工具。
 - 内建 agent 包含默认的 `general-purpose` 和只读搜索用的 `Explore`；project/user profile 可以覆盖 system prompt、tool policy、model、permission mode、skills 和 background 设置。profile 的 `tools: ["*"]` 仍需经过全局 child tool filter、profile `disallowedTools` 和 runtime allow/disallow 规则收敛。
 - provider-visible `TaskStop` 可以停止当前 runtime 中已经 background 的 `local_agent` / `local_bash`；`local_agent` 的 result `command` 使用短 `description`，不得回退为完整 `prompt`。
 
@@ -505,3 +505,81 @@ Child finish    -> no parent MCP cleanup
   需要覆盖 child runner/model promise 永不 settle 时，外层 `Agent` 仍能停止等待，静默超时
   需要覆盖 child 没有任何 session event 且 promise 永不 settle 的场景。
 - 所有 spawn、tool call、hook、MCP、task state、notification、resume 事件都携带同一个 `traceId`，并记录 parent session/turn/toolCall/span 关系。
+
+
+## Multi-Agent V2 tree control (2026-10-26)
+
+V2 is opt-in through `multiAgentV2.enabled`. Its six operations use a configurable namespace; the usual provider-safe function name is `<namespace>_<operation>` (default `collaboration_spawn_agent`, etc.), with a stable shortened alias when the provider's 64-character limit requires one. Bare names are available to internal callers through an empty namespace; the public configuration keeps the upstream nonempty namespace contract. Native declarations and ToolSearch use the same registered entries and permission filters. The existing ToolSearch local/native modes must preserve the exact registered V2 schemas, configured visibility, and child Profile permission ceiling; selecting a resident V2 tool does not convert it into a DeferredToolCall target. The plan conditions Code Mode integration on an existing corresponding execution mode. This runtime has no such general tool-call interpreter: NodeRepl injects the browser bridge, and script workflows expose workflow agents rather than the ToolRegistry. A Codex-style Code Mode bridge and its non_code_mode_only exposure switch are therefore not claimed as implemented or tested; this conditional scope does not waive the existing ToolSearch paths. Disabling native tools removes these entries; direct messaging and wait have independent gates.
+
+The existing root `RuntimeTaskRegistry` is the sole owner of Agent records, task paths, pending mailbox contents, current run generation and usage. A session-scoped registry view isolates ordinary task enumeration and branch generation. The V2 controller routes commands to the original runner callbacks stored with each record; it does not create a second task graph. Main, children and grandchildren share this owner.
+
+`spawn_agent` validates a unique sibling task name, reserves the canonical path synchronously, checks the root execution and residency limits (default four including root), and starts the original background runner. Accepted child execution owns its cancellation independently of the calling turn. `send_message` only queues/delivers; idle agents are not resumed. `followup_task` reuses the same agent and child session, serializes admission against other followups, and restores the transcript through the original parent runner. `interrupt_agent` stops the current turn, rejects root/self, and retains identity. `list_agents` includes idle and unloaded identities. `wait_agent` subscribes before checking mailbox activity, accepts 10s–1h timeouts (30s default), and returns activity metadata without bodies.
+
+Parent completion and explicit target/tree cancellation have separate lifecycles. Child terminal cleanup must not cancel admitted descendants or delete their mailboxes. Final results go to the direct parent's retained mailbox and the existing runtime command delivery path. A host process exit ends execution; in-process identities must never be presented as still computing after restart. Runtime callbacks are not serializable; cold Host restoration requires a persisted graph binding and is reported separately from same-process session restoration.
+
+`fork_turns=all` copies only valid model-visible history, excluding hidden reasoning and incomplete tool pairs; `none` starts with the task and inherited environment/policies. An implicit-role full fork inherits the parent's actual provider/model/effort; an explicit role or fresh child applies its Profile selection. Explicit V2 model/effort overrides are validated, separately gated and rejected for full-history forks. Child tool permissions are an intersection with the parent's effective tool surface, including explicit custom profile allowlists. Built-in Explore remains read-only and does not acquire write tools through recursive spawn.
+
+```mermaid
+flowchart TD
+  C[Caller tool] --> R[Root task registry]
+  R --> A[Atomic path and capacity admission]
+  A --> P[Original runner]
+  P --> S[Child session store]
+  P --> M[Parent mailbox and events]
+  M --> R
+```
+
+Verification includes path conflicts and cross-tree rejection, QueueOnly versus TriggerTurn, concurrent followup admission, Main Stop independence, generation-fenced terminal results, retained queued messages, bounded capacity, namespace/gate schemas, and runtime prompt identity. Local injected-model tests establish runtime semantics; paid Provider and Desktop end-to-end acceptance remains a distinct evidence requirement.
+
+Terminal artifact I/O is not a state reservation. After any artifact-write await, success and failure must atomically verify that the same generation remains nonterminal before changing the registry, delivering a final notification or publishing completion. An accepted Stop wins over an older result even when no followup has started. A newer followup generation retains its sink, residency and cancellation handle when an older artifact write finishes. The registry's terminal-transition hook releases non-root residency for success, failure and interruption.
+
+The same fence applies to the foreground `Agent` compatibility entry. A superseded foreground result fails its old caller with cancellation instead of returning stale success, and its failure handler must not rewrite the retained Stop or newer generation.
+
+V2 Stop commits its terminal state before artifact I/O. Its I/O completion must retain the current owner snapshot, including messages accepted while the write was pending; restoring the pre-write snapshot would discard acknowledged QueueOnly deliveries. Legacy Stop keeps its existing commit/rollback behavior.
+
+The fixed upstream wait contract clamps integer requests below ten seconds and describes that clamp in the receipt. Requests above one hour fail validation instead of silently waiting for a different duration. The omitted timeout remains thirty seconds.
+
+`minWaitTimeoutMs`, `maxWaitTimeoutMs` and `defaultWaitTimeoutMs` override those defaults. All are integer milliseconds in `0..3600000`, with `min <= default <= max`; zero is valid. Native descriptions, controller timing, receipt text and tool-executor timeout use the same resolved configuration.
+
+Each admitted spawn or idle followup records the initiating path and turn separately from the immutable direct parent. Successful completion emits a metadata-only Completed activity to that initiating session/turn; it does not queue a result body there or wake an idle initiator. Final answer, failure and interruption messages continue to the direct parent. QueueOnly delivery and steering an already running task do not replace that turn's initiator. The attribution survives graph persistence, and activity resolves recipients inside the same root owner. A followup targeting Root is rejected whether Root is idle or running.
+
+### V2 persistence and shared usage admission
+
+The existing runtime task registry remains the only mutable owner of identity, mailbox, execution and residency state. A versioned `multi_agent/graph` root-session entry is only a serialized projection. A tool acknowledgement waits for that projection to be saved when SessionStore supports entries. Corrupt or cross-root data fails validation before any live record is changed. Cold `running` entries become `lost`, release residency, and may be resumed under the same task path and child session with the saved profile, original parent, working directory and tool/permission ceiling. The restored runtime intersects saved tool access with current access.
+
+All actual model usage reported by the root, descendants, compaction, workspace model calls and other runtime sidecars is attributed once to the same registry identity. Failed attempts with reported usage count too; cache/reasoning counters remain separate and are not added twice to total tokens. Exhaustion blocks later model requests and new/resumed child generations, and the cumulative usage survives cold recovery. This follows upstream rollout-budget admission after provider usage is reported: already in-flight requests and unreported provider consumption cannot be advertised as an absolute prepaid cost ceiling.
+
+Message-board notifications use a single `sendActive` steer attempt fenced by the actual active turn ID; no idle queue or automatic wake is permitted for board broadcasts.
+
+`preserveForkPrefix` defaults to true for V2. It retains the valid model-visible prefix and appends the child's current system sections after inherited context, so ancestor identity/role does not remain the latest identity. False rebuilds the child system prefix and copies only visible conversation messages. Both modes exclude reasoning blocks, orphan tool results and incomplete tool-call pairs; neither inherits live process handles or local approval grants. A provider without mid-conversation system support still uses the existing system-normalization rules, so preserving the internal prefix is not a claim of byte-identical provider requests or improved cache hits. The fork entry records its chosen mode for cold restore; a committed compact boundary supersedes the original prefix.
+
+Compaction treats a preserved full fork as three segments: inherited visible history, the child's own current context prefix, and the child's conversation. It summarizes history while retaining the child's own identity, role, AGENTS and cooperation instructions before the first post-compact request. The compacted result must not reinsert the old inherited prefix; an ordinary microcompact retains the transformed inherited history. Canonical-prefix reconciliation uses the same segmentation for manual, automatic and reactive compact, including same-turn continuation and cold resume.
+
+Durable-recovery acceptance includes two separate operating-system processes using the production SQLite SessionStore and AgentRuntime. The writer commits completed child transcripts, an idle mailbox, and an executing child, flushes the graph, closes SQLite and exits. A fresh reader process reopens the same database, observes the original IDs and the executing child's honest `lost` state without invoking a model, and explicitly resumes both identities. The resumed requests must retain committed history, consume accepted mail exactly once, and retain the original permission/tool ceiling even when the new root is more permissive. Local injected Models exercise this storage/runtime boundary without claiming external-provider acceptance; both process exit codes are required evidence.
+
+An idle V2 mailbox is admitted into the existing steer queue at the first model-step boundary of an explicitly started turn. This boundary awaits graph hydration, fences delivery with the actual active turn ID, and persists the usual user-message anchor before acknowledging delivery in the Registry. Registering a sink must not start a timer-based retry that can miss an entire short turn or redeliver a message after consumption. Live delivery makes one steer attempt; a not-yet-active turn retains the accepted message in the same mailbox for the startup boundary. Ordinary non-V2 sink behavior remains compatible.
+
+Permission hydration is also bounded by the current caller. A child restored from an older, more permissive session cannot replace the launch-time permission ceiling with its saved execution state. After hydration, intersect the base mode again and keep Plan enabled if either the saved child or current launch policy requires it; persist that effective state before executing the resumed turn. Acceptance invokes the actual Write tool through the production permission service after the root tightens its policy and checks that no file is written.
+
+The retained launch snapshot stores `inheritedPermissionMode` as the base mode and `inheritedPlanEnabled` as a separate boolean. Historical snapshots containing `mode=plan` remain readable and conservatively imply base Build plus Plan. Base-mode selection follows the existing permission service: reserved Auto denies execution, Build is stricter than Edit, and Guarded is an otherwise-YOLO mode with mandatory dangerous-action prompts. Guarded therefore cannot replace a narrower Build/Edit ceiling. Plan is combined independently and must not erase a base Auto denial or a narrower original mode.
+
+The original caller also freezes `inheritedDeveloperInstructions` for default children at admission: the configured child override, otherwise the caller's effective developer guidance, otherwise an explicit empty string. Specialized roles continue to use their own saved Profile. Root rebinding and cold restore prefer this saved value, including empty strings, over a later root override; they cannot replace a grandchild's inherited specialized-parent guidance with the root's unrelated guidance. Existing saved graphs without the optional field retain the prior fallback behavior.
+
+```mermaid
+sequenceDiagram
+  participant Runtime as Child Runtime
+  participant Registry as Root Registry
+  participant Store as SessionStore
+  participant Model as Active Model
+  Runtime->>Registry: Read pending mail for admitted turn
+  Registry-->>Runtime: Original message IDs and generation
+  Runtime->>Runtime: Fence turn and generation, stage guide
+  Runtime->>Store: Commit user message and consumption anchor
+  Store-->>Runtime: Durable completion
+  Runtime->>Registry: Acknowledge original message ID
+  Runtime->>Model: First request includes accepted mail
+```
+
+When a descendant finishes, its retained control binding is rebound to the root's lazy execution factory using the registry's saved execution snapshot. This allows the finished parent Runtime and its timers to be released without keeping a second live graph or dropping descendants. Root/child/grandchild controls still target the same agent IDs and child sessions.
+
+V2 lifecycle events are persisted to the direct parent session and, for deeper descendants, projected once to the root session using the same registry identity. Root projection payloads retain the source session/turn and true parent path; they do not claim a descendant turn ID as a root turn. Raw child streams continue through existing event sinks. The projections support replay and UI and are never an alternative task registry.

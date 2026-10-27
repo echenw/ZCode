@@ -126,9 +126,8 @@ import { mapComputerUseOperationEvent } from "./computer-use-operation-event.js"
 import { protocolMcpServersToRuntimeMcpConfig } from "./protocol-mcp-config.js";
 import { projectIdFromDirectory } from "../app/paths.js";
 import {
-  collectSubagentChildSessionIds,
   paginateEndedSubagents,
-  projectSessionSubagents,
+  readSubagentTree,
 } from "./subagent-session-query.js";
 import { runSessionModelConfigMutation } from "../zcode-protocol-v4/model-config-mutation.js";
 import { runWithSessionResidencyFinalization } from "./session-residency.js";
@@ -1795,48 +1794,19 @@ export async function listSessionSubagents(
       `Session not found: ${params.sessionId}`,
     );
   }
-  const messages = persistedMessages ?? (await store.messages({ sessionID: parentSession.id }));
-  const parentEvents = liveParent
-    ? await liveParent.eventStore.getEvents(parentSession.id).catch(() => [])
-    : [];
-  const childSessionIds = collectSubagentChildSessionIds(parentSession, messages, parentEvents);
-  const childEntries = await Promise.all(
-    childSessionIds.map(async (childSessionId) => {
-      const childSession = await store.getSession(childSessionId as SessionId);
-      if (!childSession || childSession.taskType !== "subagent_child") return null;
-      const childMessages = await store.messages({
-        sessionID: childSession.id,
-      });
-      const liveChild = context.sessions.get(childSessionId);
-      const childProjection = liveChild
-        ? await liveChild.app.runtime.getProjection().catch(() => undefined)
-        : undefined;
-      return { childMessages, childProjection, childSession, childSessionId };
-    }),
-  );
-  const persistedChildren = childEntries.filter(
-    (entry): entry is NonNullable<typeof entry> => entry !== null,
-  );
-  const parentProjection = liveParent
-    ? await liveParent.app.runtime.getProjection().catch(() => undefined)
-    : undefined;
-  const projection = projectSessionSubagents({
+  const { projection, childSessionIds } = await readSubagentTree({
+    rootSession: parentSession,
+    rootMessages: persistedMessages,
     revision: liveParent?.stateRevision ?? parentSession.time.updated,
-    parentSession,
-    messages,
-    childSessionsById: new Map(
-      persistedChildren.map((entry) => [entry.childSessionId, entry.childSession]),
-    ),
-    childMessagesById: new Map(
-      persistedChildren.map((entry) => [entry.childSessionId, entry.childMessages]),
-    ),
-    childProjectionsById: new Map(
-      persistedChildren.flatMap((entry) =>
-        entry.childProjection ? [[entry.childSessionId, entry.childProjection]] : [],
-      ),
-    ),
-    ...(parentProjection ? { parentProjection } : {}),
-    ...(parentEvents.length > 0 ? { parentEvents } : {}),
+    store,
+    readEvents: async (id) => {
+      const live = context.sessions.get(id) ?? liveParent;
+      return live ? live.eventStore.getEvents(id).catch(() => []) : [];
+    },
+    readProjection: async (id) => {
+      const live = context.sessions.get(id);
+      return live ? live.app.runtime.getProjection().catch(() => undefined) : undefined;
+    },
   });
   const ended = paginateEndedSubagents(projection.ended, {
     cursor: params.endedCursor,
@@ -1844,7 +1814,7 @@ export async function listSessionSubagents(
   });
   return {
     revision: projection.revision,
-    childSessionIds: persistedChildren.map((entry) => entry.childSessionId),
+    childSessionIds,
     running: projection.running,
     ended: {
       total: projection.ended.length,
@@ -2780,7 +2750,17 @@ export async function cancelBackgroundTask(
     );
   }
 
-  const result = await record.app.cancelBackgroundTask(params.taskId);
+  const controller = record.activeAbortController;
+  const result = params.scope === undefined
+    ? await record.app.cancelBackgroundTask(params.taskId)
+    : await record.app.cancelBackgroundTask(params.taskId, { scope: params.scope });
+  // 只取消本次准入时的 Root controller，不能误杀等待文件结算期间开始的新一轮。
+  if (params.scope === "tree" && result.scope === "tree" && result.tasks !== undefined) {
+    controller?.abort(new Error("Explicit multi-agent tree stop"));
+  }
+  if (params.scope && params.scope !== "task" && !result.reason && result.scope !== params.scope) {
+    throw new ProtocolRequestError(-32031, "Scoped background cancellation is not supported by this runtime");
+  }
   // 后台 bash 取消是运行态变更，不会经过普通 prompt 终态。
   // 取消后立即发 state.updated，让桌面 continuous 和手机 replayable 都通过各自 snapshot 边界刷新投影。
   await afterStateMutation(context, record, "background_task_cancelled");

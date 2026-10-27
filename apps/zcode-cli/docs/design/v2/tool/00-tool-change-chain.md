@@ -1,5 +1,40 @@
 # Tool Change Chain Spec
 
+## 子代理用户控制与 V2 邮箱收口（2026-10-27）
+
+用户确认：子代理详情可暂停目标当前执行、向运行目标发送安全边界指导，或以原身份续接空闲/已停目标。
+新增 V4 `controlSubagent` 用户命令，envelope 指向 Root，payload 用真实 childSessionId 寻址；
+Root Runtime → 原树控制器 → 原 task control/message sink。禁止普通 sendText 绕过子会话只读准入、
+禁止另建 child Runtime Owner。保留跨根校验、权限/模型继承、容量、命令去重及 generation fence。
+用户输入单独标记来源；不得由代理消息冒充。暂停只作用目标，子孙/兄弟继续，整树操作保持显式。
+
+V2 普通 MESSAGE 与 FINAL_ANSWER 先入原持久邮箱，只在已确定会发起的请求边界消费。
+最终文本已收口时，邮箱本身不得强制追加模型请求或唤醒被暂停的 Main；NEW_TASK 和真实用户指导
+保留已有唤醒/续接语义。V2 显式中断保留状态活动，不伪装 FINAL_ANSWER；完成/失败结果仍回直接父级。
+旧 Agent 前台等待的取消回执必须区分等待中断和子任务终态，要求查询权威状态，禁止据取消记录自行清理子代理。
+验收覆盖真实 Runtime/Store、V4 admission/ACK、子详情操作、停止隔离、原身份续接及延迟邮箱；模型 fixture 与真实模型证据分开。
+
+## 显式多代理停止范围（2026-10-27）
+
+Host `session/cancelBackgroundTask` / V4 `cancelBackgroundWork` → App → 原 Runtime 取消入口。
+新增 `scope=task|subtree|tree`，缺省仍为 task。subtree 包含目标及其后代；tree 只允许
+当前 Root 发起，终止同根全部子孙与 Root 当前执行。普通 Main Stop 仍只停止 Main 当前执行。
+成员与路径只读现有根 Registry；批量取消仍调用原 task control，不新建取消 Owner。
+准入先校验同根成员，向所有选定任务同步发出中断后再等待产物结算，保留身份/邮箱及 generation fence。
+批量回执包含 scope 和逐任务结果，部分失败不能报整批成功。Host 只中断准入时捕获的 Root controller，
+不取消期间新启动的其它执行。覆盖单目标/子树/整树、兄弟与跨根隔离、原身份续接和新旧客户端契约。
+
+## Multi-Agent V2 有界流恢复与工具结算（2026-10-26）
+
+模型 adapter 结构化失败分类 → Core 统一恢复准入 → 既有 streaming tool coordinator
+结算真实或 synthetic result → 同一 provider-safe history / Session Store →
+恢复请求或原错误结束。已接受 tool_call 不能绕过非瞬态错误和恢复预算门禁；终态结算
+不执行尚未运行的工具、不重复已提交工具、不在结果之后发布 tool_abandoned。
+主代理与子代理共用此链路，显式 followup 和冷恢复保留同一 call/result。
+复用原有 10 次请求重试和 10 次流恢复，不增加 Agent 整轮重放。
+工具 schema、权限及 Desktop continuous / mobile replayable 边界不变；覆盖
+传输断连、明确不可重试、预算耗尽、未知执行状态及后续恢复的请求与存储证据。
+
 ## Bash 临时输出路径隔离
 
 主应用及 workflow 子运行时装配 tmp 父目录 → execution adapter 实际准备具名输出文件 →
@@ -1824,3 +1859,44 @@ MCP isError 和历史 hydration 不触发创建。工具执行、权限、原始
 ### 文档插件多窗口视图修复（2026-10-16）
 
 MCP app-only report_view 增加可选 viewId，release_view 释放指定窗口；模型 get_view 可选 viewId，缺省且存在多个上报窗口时返回歧义与清单。状态唯一归属 DocumentOwner，不由页面决定其他窗口的视图；旧客户端缺省 viewId 仍走 legacy 槽。show_in_viewer 保持专用 surface 路由并明确工具描述。导入仍为 app-only workspace 副作用；串行 admission、10 分钟未活动过期与部分文件清扫归 importer，完成副本不清理。覆盖 schema 到真实 MCP/AppBridge 的多窗口回归。
+
+
+## Multi-Agent V2 模型上下文与原生投影（2026-10-26）
+
+可选 AgentMessageBoard：双 feature gate → 9 个严格 DISCUSSION schema → 现有 ToolEntry
+权限/超时/预算 → 根板 owner 串行写入 → SessionStore 或注入 remote port → 当前活动
+turn 的单次 CHANNEL_POST 通知。parent allowlist/Profile/native gate 始终封顶；
+状态与幂等、订阅、通知/cold resume 的验收见 [消息板契约](../multi-agent-message-board.md)。
+
+有效树身份/工具权限 → ContextBuilder 的稳定协作段及动态身份段 → Provider 实际请求；
+现有 Core/Store → Host/V4 → TUI/Desktop 同一代理目录。工具描述仅列真实可调用项，
+保留 Profile 与 AGENTS/Skills 优先级、customSystemPrompt/workflowActor 互斥及旧工具能力。
+状态展示不创建业务 Owner，不将 accepted 当作完成。契约及验证见
+[上下文与客户端契约](../multi-agent-v2-context-ui.md)。
+
+
+## Multi-Agent V2 tree control (2026-10-26)
+
+V2 is opt-in through `multiAgentV2.enabled`. Its six operations use a configurable namespace; the provider-safe function name is `<namespace>_<operation>` (default `collaboration_spawn_agent`, etc.), with a stable shortened alias for long names. Empty namespaces are internal-only; public configuration retains the upstream nonempty contract. Native declarations and ToolSearch use the same registered entries and permission filters. A Codex-style Code Mode bridge is not implemented here and is not claimed as verified. Disabling native tools removes these entries; direct messaging and wait have independent gates.
+
+The existing root `RuntimeTaskRegistry` is the sole owner of Agent records, task paths, pending mailbox contents, current run generation and usage. A session-scoped registry view isolates ordinary task enumeration and branch generation. The V2 controller routes commands to the original runner callbacks stored with each record; it does not create a second task graph. Main, children and grandchildren share this owner.
+
+Idle/cold V2 mailbox replay follows Registry pending IDs → admitted turn/generation/sink fence → existing steer queue → durable user-message anchor → Registry acknowledgement → first model request. The startup boundary awaits hydration and delivery rather than racing a timer against a short turn. The SQLite acceptance fixture closes the writer database/process, opens a reader process, and asserts original identity/history, honest lost state, exactly-once mail consumption and the original permission ceiling. Source syntax checks do not substitute for that real-process test.
+
+`spawn_agent` validates a unique sibling task name, reserves the canonical path synchronously, checks the root execution and residency limits (default four including root), and starts the original background runner. Accepted child execution owns its cancellation independently of the calling turn. `send_message` only queues/delivers; idle agents are not resumed. `followup_task` reuses the same agent and child session, serializes admission against other followups, and restores the transcript through the original parent runner. `interrupt_agent` stops the current turn, rejects root/self, and retains identity. `list_agents` includes idle and unloaded identities. `wait_agent` subscribes before checking mailbox activity, accepts 10s–1h timeouts (30s default), and returns activity metadata without bodies.
+
+Parent completion and explicit target/tree cancellation have separate lifecycles. Child terminal cleanup must not cancel admitted descendants or delete their mailboxes. Final results go to the direct parent's retained mailbox and the existing runtime command delivery path. A host process exit ends execution; in-process identities must never be presented as still computing after restart. Runtime callbacks are not serializable; cold Host restoration requires a persisted graph binding and is reported separately from same-process session restoration.
+
+`fork_turns=all` copies only valid model-visible history, excluding hidden reasoning and incomplete tool pairs; `none` starts with the task and inherited environment/policies. Profile model selection remains the default, explicit V2 model/effort overrides are validated and separately gated. Child tool permissions are an intersection with the parent's effective tool surface, including explicit custom profile allowlists. Built-in Explore remains read-only and does not acquire write tools through recursive spawn.
+
+```mermaid
+flowchart TD
+  C[Caller tool] --> R[Root task registry]
+  R --> A[Atomic path and capacity admission]
+  A --> P[Original runner]
+  P --> S[Child session store]
+  P --> M[Parent mailbox and events]
+  M --> R
+```
+
+Verification includes path conflicts and cross-tree rejection, QueueOnly versus TriggerTurn, concurrent followup admission, Main Stop independence, generation-fenced terminal results, retained queued messages, bounded capacity, namespace/gate schemas, and runtime prompt identity. Local injected-model tests establish runtime semantics; paid Provider and Desktop end-to-end acceptance remains a distinct evidence requirement.
