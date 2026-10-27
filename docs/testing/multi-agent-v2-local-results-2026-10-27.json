@@ -1204,5 +1204,28 @@
       "rootLintWarnings": 96
     },
     "note": "Earlier top-level results remain historical snapshots; native replay was executed before the folder rename and did not use external models."
+  },
+  "followup20261027FullArchitectureCheck": {
+    "recordedAt": "2026-10-27T10:21:57+08:00",
+    "checkedRevision": "eea0d025ca0e65cf90be6c6089c31d400dc2253a",
+    "fullCheck": {
+      "exitCode": 1,
+      "violations": 1,
+      "rule": "missing-module-artifact",
+      "path": "packages/services/src/gen-ui",
+      "detail": "gen-ui-service is missing contract.test.ts"
+    },
+    "changedCheck": {
+      "exitCode": 0,
+      "violations": 0,
+      "base": "origin/main"
+    },
+    "baselineEvidence": {
+      "revision": "3c5b227649371507ddc4eb46ac5133afe6db1cab",
+      "missingFileAlreadyAbsent": true,
+      "moduleAlreadyManaged": true,
+      "moduleChangedByTask": false
+    },
+    "note": "E20/E26 architecture checks were scoped to changed files; they do not establish a successful full-repository architecture check."
   }
 }

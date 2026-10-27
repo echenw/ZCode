@@ -28,6 +28,7 @@
 | E28 | 前台 A、后台 B、A 的孙代理 C 组合在实际 Core Runtime 中通过 | Main Stop 后三个原任务信号仍存活并完成；Main 新 turn 实际调用 list/wait，随后原 A 以相同 agent/session 身份续接。模型为 fixture；同一 legacy 组合尚未在原生桌面单独重放，范围取消与竞态另由 E18 覆盖 |
 | E29 | 原生 Desktop 运行中刷新并重新订阅，再完整执行 E27 场景，1/1 PASS、exit 0 | 同一 Electron 进程下三层子孙身份、generation、原生运行行和工具单次启动保持；随后真实完成、暂停/续接及冷重启均通过。23 条场景请求全部匹配且为 200；远端 Host 独立断线重连与真实模型不在此验证范围 |
 | E30 | 原生 Desktop 前台 A、后台 B、A 的孙代理 C 组合 1/1 PASS、exit 0 | 前台 A 由旧 Agent 工具派出，后台 B 为 V2 spawn；Main Stop 后三者继续并各执行一次，Main 新轮实际 list/wait/followup 原 B。模型可见取消记录明确等待结束不代表子代理停止。13 条场景请求均命中并为 200；模型为本地回放 |
+| E31 | 分类提交后全仓架构检查 **FAIL**，变更范围检查 0 违规 | 全仓报告 `packages/services/src/gen-ui` 缺少 `contract.test.ts`；基线 `3c5b2276` 已缺该文件，`gen-ui-service` 当时已登记为 managed，本次未修改该模块。E20/E26 的 0 违规均是 `--changed` 范围结果，不代表全仓通过 |
 
 E16 的主要包结果如下；同一批次还覆盖 Dynamic Workflow 1,983 项、Dynamic Workflow Runtime 98 项等包，完整 17 个测试包汇总见机器摘要。定向测试、根测试与全套存在重叠，不相加为独立能力总数。
 
@@ -61,7 +62,7 @@ E16 的主要包结果如下；同一批次还覆盖 Dynamic Workflow 1,983 项�
 - 当前新增代码仅在 Desktop E2E spec、共享测试 helper 和新增回归测试，产品/CLI 源码与先前全回归对象一致。根 typecheck PASS、lint 0 error / 96 warnings、架构 0 违规、`git diff --check` PASS。当前 149 个已改/新增源码/配置/测试文件的指纹为 `f7c8b5d803bb018dc61430354b7ca1118c02119157cef9a2781405276cd2994c`；完整明细和各次失败保存在[桌面补充摘要](../../../../../../docs/testing/multi-agent-v2-desktop-results-2026-10-27.json)。原本地回归 JSON 保留当时快照，不覆盖历史。
 - 本轮“桌面启动阻塞”已解除；全项目判定保持 PARTIAL。下一处原生断点是孙代理详情入口可见性，需在入口检查前保全当前 pane、按钮 DOM/布局与截图，核对正式消费者后再决定修复测试还是产品链路。没有进一步改动系统权限、提交或推送。
 
-### E25–E30：用户控制、邮箱与原生冷恢复的后续结果
+### E25–E31：用户控制、邮箱与原生冷恢复的后续结果
 
 - 详情面板通过原 Root 控制指定子代理：暂停只影响目标；忙时用户输入在安全边界指导，闲置或停止后复用原身份、会话、真实父级、模型与权限续接。普通消息与最终答复留在原邮箱，已有模型请求边界再投递，不为邮件强行续跑已收口的 Main。V2 停止发布真实状态，不伪造最终答复。
 - 正式测试发现窄窗口 `auto` 状态面板可能记录展开但内容由 CSS 隐藏；helper 改为操作真实可见的展开控件，保留代理行和状态断言。E24、后续失败及其日志保留，不能把失败前的阶段算成通过。
@@ -70,6 +71,7 @@ E16 的主要包结果如下；同一批次还覆盖 Dynamic Workflow 1,983 项�
 - E29 在三层子孙和 Main 实际工具仍运行时刷新 renderer，验证原 session 重新订阅、同一 Electron PID、子孙身份/generation、运行行与工具计数；随后继续执行原生完整场景，23/23 场景请求匹配并返回 200。该刷新覆盖本地客户端重连，不等同于远端 Host 的断线重连。测试与 summary exit 均为 0；Desktop E2E 类型检查、根 lint 和 `git diff --check` 通过。证据位于 `/tmp/zcode-v2-child-controls-20261027/native-artifacts-07/` 和 `native-07.log`。
 - E30 在隔离桌面运行用户计划的前台 A、后台 B 与孙 C 组合：A 为前台旧 Agent，B 由 V2 spawn 后台准入，C 由 A 派出；点击 Main Stop 后三个任务继续且完成计数均为一次。新 Main turn 的真实回放请求包含明确的等待取消说明，并执行 list/wait/followup，B 保持原 agent/session 身份。两次原生运行均 1/1 PASS；最终 13/13 场景请求匹配且返回 200。fixture 检查、Desktop E2E 类型检查和根 lint（0 errors / 96 warnings）通过。证据位于 `/tmp/zcode-v2-child-controls-20261027/a4-artifacts-02/` 和 `a4-02.log`。
 - 远端 Host 独立断线重连仍未执行：本机 Docker CLI 可用但 daemon 未运行；现有 Docker 专项用例依赖真实 `GLM-5.3`，不属于用户授权的 `GLM-5.3-flash`。不能把 E29 的本地 renderer 刷新视为远端断线证据，也未为此启动额外服务或调用其他模型。
+- 分类提交后补跑全仓架构检查发现 E31 的既有缺项，已确认基线缺文件且本次未改相关模块；本次变更范围检查仍为 0 违规。未把局部检查当作全仓通过，也未借分类提交修改无关模块。
 - 最终门禁：根 typecheck PASS；CLI typecheck 32/32 成功（18 cached）；根 lint 0 errors / 96 warnings；CLI lint 0 errors / 70 warnings，另有 12 项原样上游行数诊断；架构 0 违规、架构测试 36/36、Schema 测试 8/8 和两套基线兼容检查通过。`git diff --check` 通过。定向与完整测试有重叠，skip 不算 PASS。
 - 原生 E27 使用独立源码/构建与 HOME，未使用真实模型凭据。报告和运行日志位于 `/tmp/zcode-v2-child-controls-20261027/native-artifacts-06/` 与 `native-06.log`；临时目录不保证长期保留。[桌面补充摘要](../../../../../../docs/testing/multi-agent-v2-desktop-results-2026-10-27.json)追加本轮结果，保留 E24 的历史失败。E27 当时的 Dev Host/CLI 未重启；已验证的新 bundle 准备给后续新进程，旧 bundle 在工作树 `.zcode-runtime/desktop-dev/bundle-backups/` 留存。
 
