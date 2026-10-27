@@ -26,10 +26,15 @@ vi.mock("@/v4/SessionPane.js", async () => {
 vi.mock("@/v4/V4ConversationContext.js", async () => {
   const React = await import("react");
   return {
+    useV4Conversation: () => ({ layer: { acquire: vi.fn() }, sendCommand: vi.fn() }),
     V4PaneConversationProvider: ({ children }: { children?: ReactNode }) =>
       React.createElement(React.Fragment, null, children),
   };
 });
+
+vi.mock("@/i18n/IntlProvider.js", () => ({
+  useZCodeIntl: () => ({ intl: { formatMessage: ({ id }: { id: string }) => id } }),
+}));
 
 describe("subagent side pane tabs", () => {
   afterEach(() => {

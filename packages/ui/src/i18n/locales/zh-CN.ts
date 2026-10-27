@@ -1,6 +1,11 @@
 import { requestSecurityMessagesZhCN } from "@/request-security-edition/messages.js";
 /** 中文翻译 */
 const zhCN: Record<string, string> = {
+  "subagentControl.inputLabel": "子代理新提示词",
+  "subagentControl.placeholder": "给这个子代理发送新提示词…",
+  "subagentControl.pause": "暂停子代理",
+  "subagentControl.send": "发送",
+  "subagentControl.error": "子代理操作失败，请重试。未发送的内容已保留。",
   "preview.image.copy": "复制图片",
   "preview.image.actions": "图片操作",
   "preview.image.added": "已添加到聊天",

@@ -1,6 +1,11 @@
 import { requestSecurityMessagesEnUS } from "@/request-security-edition/messages.js";
 /** English translations */
 const enUS: Record<string, string> = {
+  "subagentControl.inputLabel": "New prompt for this agent",
+  "subagentControl.placeholder": "Send a new prompt to this agent…",
+  "subagentControl.pause": "Pause agent",
+  "subagentControl.send": "Send",
+  "subagentControl.error": "Agent action failed. Try again. Your unsent text has been kept.",
   "preview.image.copy": "Copy image",
   "preview.image.actions": "Image actions",
   "preview.image.added": "Added to chat",
